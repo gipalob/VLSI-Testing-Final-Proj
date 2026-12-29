@@ -2,7 +2,7 @@
 import argparse
 import sys
 
-from . import atpg, bench, faults, sim
+from . import atpg, bench, dft, faults, sim
 from .draw import draw
 from .menu import Menu
 from .netlist import NetlistError, load
@@ -15,6 +15,8 @@ def vector(circuit, pattern):
 def show_info(circuit, args=None):
     print(f"{len(circuit.inputs)} inputs: {' '.join(circuit.inputs)}")
     print(f"{len(circuit.outputs)} outputs: {' '.join(circuit.outputs)}")
+    if circuit.flops:
+        print(f"{len(circuit.flops)} flip-flops (full scan: their outputs are inputs, their data inputs outputs)")
     print(f"{len(circuit.gates)} gates")
     for gate in circuit.gates.values():
         print(f"  {gate.output} = {gate.type}({', '.join(gate.inputs)})")
@@ -85,7 +87,7 @@ COMMANDS = {"draw": show_draw, "info": show_info, "faults": show_faults, "atpg":
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in [*COMMANDS, "bench"] and not argv[0].startswith("-"):
+    if argv and argv[0] not in [*COMMANDS, "bench", *dft.COMMANDS] and not argv[0].startswith("-"):
         argv = ["menu", *argv]
     parser = argparse.ArgumentParser(prog="python -m ATG_SSF",
                                      description="Stuck-at fault test generation")
@@ -112,6 +114,7 @@ def main(argv=None):
     command.add_argument("--engines", default="dalg,podem,sat")
     command.add_argument("--backtrack-limit", type=int, default=1000)
     command.add_argument("--random", type=int, default=1024, metavar="N")
+    dft.add_commands(sub)
     args = parser.parse_args(argv)
     if args.command == "bench":
         return bench.run(args.circuits, args.engines.split(","), args.backtrack_limit, args.random)
@@ -122,4 +125,4 @@ def main(argv=None):
     if args.command == "menu":
         Menu(circuit).run()
     else:
-        COMMANDS[args.command](circuit, args)
+        {**COMMANDS, **dft.COMMANDS}[args.command](circuit, args)

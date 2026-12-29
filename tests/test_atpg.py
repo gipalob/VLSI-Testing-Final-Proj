@@ -203,7 +203,8 @@ def test_compaction_keeps_coverage(seed):
 
 
 @pytest.mark.parametrize("text, message", [
-    ("INPUT(a)\ny = DFF(a)", "unsupported gate type"),
+    ("INPUT(a)\ny = MUX(a, a)", "unsupported gate type"),
+    ("INPUT(a)\ny = DFF(a, a)", "wrong number of inputs for DFF"),
     ("INPUT(a)\nOUTPUT(y)\ny = AND(a, b)", "never driven"),
     ("INPUT(a)\ny = NOT(a, a)", "wrong number of inputs"),
     ("INPUT(a)\nnonsense", "cannot read"),

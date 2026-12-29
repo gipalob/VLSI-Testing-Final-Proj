@@ -1,4 +1,10 @@
-"""Combinational gate-level netlists.
+"""Gate-level netlists.
+
+A Circuit is always combinational. A netlist with flip-flops is loaded as its
+full-scan view: each flip-flop output is a pseudo-input, and each data input is
+a pseudo-output, a buffer named "<flop>.d" so that a fault on the branch into
+the flip-flop stays distinct. In .bench files, an output pin on a net that also
+feeds logic gets a buffer "<net>.po" for the same reason.
 
 A netlist file has one gate per line, ``output type input...``, plus optional
 single-name lines declaring primary inputs and outputs. ``$`` starts a comment.
@@ -26,9 +32,14 @@ class Gate:
 
 
 class Circuit:
-    def __init__(self, gates, inputs, outputs):
-        self.inputs = tuple(inputs)
-        self.outputs = tuple(outputs)
+    def __init__(self, gates, inputs, outputs, flops=()):
+        self.flops = tuple(flops)                   # flip-flop output nets, in scan order
+        self.primary_inputs = tuple(inputs)
+        self.primary_outputs = tuple(outputs)
+        self.captures = tuple(f"{q}.d" for q in self.flops)
+        gates = [*gates]
+        self.inputs = self.primary_inputs + self.flops
+        self.outputs = self.primary_outputs + self.captures
         self._is_output = set(self.outputs)
         self.gates = self._levelize(gates)          # name -> Gate, topological order
         self.nets = self.inputs + tuple(self.gates)
@@ -98,7 +109,7 @@ def parse(text):
 
 def parse_bench(text):
     """The ISCAS .bench format: INPUT(a), OUTPUT(y), y = NAND(a, b)."""
-    gates, inputs, outputs = {}, [], []
+    gates, inputs, outputs, flops = {}, [], [], {}
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -112,20 +123,31 @@ def parse_bench(text):
             raise NetlistError(f"line {number}: cannot read '{line}'")
         output, kind = gate[1], gate[2].upper().replace("BUFF", "BUF")
         args = tuple(a.strip() for a in gate[3].split(",") if a.strip())
+        if output in gates or output in inputs or output in flops:
+            raise NetlistError(f"line {number}: net '{output}' is driven twice")
+        if kind == "DFF":
+            if len(args) != 1:
+                raise NetlistError(f"line {number}: wrong number of inputs for DFF")
+            flops[output] = args[0]
+            continue
         if kind not in GATES:
             raise NetlistError(f"line {number}: unsupported gate type '{gate[2]}'")
         if (len(args) != 1) if kind in UNARY else (len(args) < 2):
             raise NetlistError(f"line {number}: wrong number of inputs for {kind}")
-        if output in gates or output in inputs:
-            raise NetlistError(f"line {number}: net '{output}' is driven twice")
         gates[output] = Gate(output, kind, args)
-    known = set(gates) | set(inputs)
-    missing = [n for n in [*outputs, *(n for g in gates.values() for n in g.inputs)] if n not in known]
+    known = set(gates) | set(inputs) | set(flops)
+    used = [*outputs, *(n for g in gates.values() for n in g.inputs), *flops.values()]
+    missing = [n for n in used if n not in known]
     if missing:
         raise NetlistError(f"nets used but never driven: {', '.join(dict.fromkeys(missing))}")
     if not gates:
         raise NetlistError("no gates found")
-    return Circuit(gates.values(), inputs, outputs)
+    # an output pin on a net that also feeds logic is a branch of its own
+    read = {n for g in gates.values() for n in g.inputs} | set(flops.values())
+    taps = {o: Gate(f"{o}.po", "BUF", (o,)) for o in outputs if o in read}
+    outputs = [taps[o].output if o in taps else o for o in outputs]
+    captures = [Gate(f"{q}.d", "BUF", (d,)) for q, d in flops.items()]
+    return Circuit([*gates.values(), *taps.values(), *captures], inputs, outputs, flops)
 
 
 def load(path):

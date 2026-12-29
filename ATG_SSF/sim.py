@@ -59,15 +59,20 @@ class FaultSimulator:
 
     def detect(self, fault):
         """A mask of the loaded patterns that detect `fault`."""
+        hit = 0
+        for net, value in self.effects(fault).items():
+            if net in self.outputs:
+                hit |= value ^ self.good[net]
+        return hit
+
+    def effects(self, fault):
+        """Every net the fault changes under the loaded patterns, with its faulty word."""
         good, mask = self.good, self.mask
         stuck = mask if fault.value else 0
-        changed, seen, heap, hit = {}, set(), [], 0
+        changed, seen, heap = {}, set(), []
 
         def change(net, value):
-            nonlocal hit
             changed[net] = value
-            if net in self.outputs:
-                hit |= value ^ good[net]
             for i in self.readers[net]:
                 if i not in seen:
                     seen.add(i)
@@ -75,7 +80,7 @@ class FaultSimulator:
 
         if fault.gate is None:
             if stuck == good[fault.net]:
-                return 0
+                return {}
             change(fault.net, stuck)
         else:
             seen.add(self.index[fault.gate])
@@ -88,7 +93,7 @@ class FaultSimulator:
             value = evaluate(gate.type, words, mask)
             if value != good[gate.output] and gate.output != (fault.net if fault.gate is None else None):
                 change(gate.output, value)
-        return hit
+        return changed
 
 
 def detected(circuit, patterns, faults):
