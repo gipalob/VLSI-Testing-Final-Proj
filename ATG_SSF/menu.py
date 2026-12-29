@@ -1,9 +1,12 @@
 """The interactive menu from the course assignment."""
+import argparse
+
 from . import faults
 
 ITEMS = {"0": "Read the input net-list", "1": "Perform fault collapsing",
          "2": "List fault classes", "3": "Simulate",
-         "4": "Generate tests (D-Algorithm)", "7": "Exit", "8": "Draw the circuit"}
+         "4": "Generate tests (D-Algorithm)",
+         "5": "Generate tests (PODEM)", "6": "Generate tests (Boolean satisfiability)", "7": "Exit", "8": "Draw the circuit"}
 
 
 class Menu:
@@ -36,14 +39,18 @@ class Menu:
                 cli.draw(self.circuit)
             except SystemExit as missing:
                 print(missing)
-        elif choice in ("2", "3", "4") and self.classes is None:
+        elif choice in ("2", "3", "4", "5", "6") and self.classes is None:
             print("Perform fault collapsing first (option 1).")
         elif choice == "2":
             cli.show_faults(self.circuit)
         elif choice == "3":
             self.simulate()
-        elif choice == "4":
-            cli.show_atpg(self.circuit)
+        elif choice in ("4", "5", "6"):
+            engine = {"4": "dalg", "5": "podem", "6": "sat"}[choice]
+            try:
+                cli.show_atpg(self.circuit, argparse.Namespace(engine=engine))
+            except SystemExit as missing:
+                print(missing)
         else:
             print(f"Invalid selection: {choice}")
 

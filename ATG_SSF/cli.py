@@ -2,7 +2,7 @@
 import argparse
 import sys
 
-from . import atpg, faults, sim
+from . import atpg, bench, faults, sim
 from .draw import draw
 from .menu import Menu
 from .netlist import NetlistError, load
@@ -31,7 +31,12 @@ def show_faults(circuit, args=None):
 
 
 def show_atpg(circuit, args=None):
-    report = atpg.run(circuit, backtrack_limit=getattr(args, "backtrack_limit", 100_000))
+    engine = getattr(args, "engine", "podem")
+    try:
+        report = atpg.run(circuit, engine, getattr(args, "backtrack_limit", 1000),
+                          getattr(args, "random", 0), not getattr(args, "no_compact", False))
+    except ImportError:
+        sys.exit("the sat engine needs: pip install python-sat")
     print(f"Inputs: {' '.join(circuit.inputs)}")
     for i, pattern in enumerate(report.patterns):
         print(f"  t{i}: {vector(circuit, pattern)}")
@@ -41,7 +46,7 @@ def show_atpg(circuit, args=None):
                 print(f"  {wanted}: {', '.join(map(str, report.classes[rep]))}")
     hit, total = report.coverage()
     print(f"{hit}/{total} faults detected ({100 * hit / total:.1f}%) with "
-          f"{len(report.patterns)} patterns, {report.backtracks} backtracks")
+          f"{len(report.patterns)} patterns, {report.backtracks} {'conflicts' if engine == 'sat' else 'backtracks'}")
 
 
 def show_sim(circuit, args):
@@ -80,25 +85,36 @@ COMMANDS = {"draw": show_draw, "info": show_info, "faults": show_faults, "atpg":
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
+    if argv and argv[0] not in [*COMMANDS, "bench"] and not argv[0].startswith("-"):
         argv = ["menu", *argv]
     parser = argparse.ArgumentParser(prog="python -m ATG_SSF",
                                      description="Stuck-at fault test generation")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in [("menu", "interactive menu"), ("info", "show the netlist"),
                        ("faults", "list collapsed fault classes"),
-                       ("atpg", "generate tests (D-algorithm)"), ("sim", "simulate one vector"),
+                       ("atpg", "generate tests"), ("sim", "simulate one vector"),
                        ("draw", "draw the circuit (needs networkx, matplotlib)")]:
         command = sub.add_parser(name, help=text)
         command.add_argument("circuit")
         if name == "draw":
             command.add_argument("-o", "--output", help="save to this image file instead of opening a window")
         if name == "atpg":
-            command.add_argument("--backtrack-limit", type=int, default=100_000)
+            command.add_argument("--engine", choices=sorted(atpg.ENGINES), default="podem")
+            command.add_argument("--backtrack-limit", type=int, default=1000)
+            command.add_argument("--random", type=int, default=0, metavar="N",
+                                 help="try up to N random patterns first")
+            command.add_argument("--no-compact", action="store_true")
         if name == "sim":
             command.add_argument("vector", help="one bit per primary input, e.g. 0110")
             command.add_argument("--fault", help="net/0, net/1 or net->gate.pin/1")
+    command = sub.add_parser("bench", help="compare engines over several circuits")
+    command.add_argument("circuits", nargs="+")
+    command.add_argument("--engines", default="dalg,podem,sat")
+    command.add_argument("--backtrack-limit", type=int, default=1000)
+    command.add_argument("--random", type=int, default=1024, metavar="N")
     args = parser.parse_args(argv)
+    if args.command == "bench":
+        return bench.run(args.circuits, args.engines.split(","), args.backtrack_limit, args.random)
     try:
         circuit = load(args.circuit)
     except (OSError, NetlistError) as error:

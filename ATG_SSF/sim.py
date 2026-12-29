@@ -1,4 +1,6 @@
 """Bit-parallel logic and fault simulation: bit i of every word is pattern i."""
+import heapq
+
 from .netlist import GATES
 
 
@@ -39,16 +41,58 @@ def pack(circuit, patterns):
     return {net: sum(1 << i for i, p in enumerate(patterns) if p[net]) for net in circuit.inputs}
 
 
+class FaultSimulator:
+    """Simulates the good circuit once, then each fault only where it differs."""
+
+    def __init__(self, circuit):
+        self.circuit = circuit
+        self.gates = list(circuit.gates.values())                   # topological order
+        index = {g.output: i for i, g in enumerate(self.gates)}
+        self.readers = {net: sorted({index[g] for g, _ in sinks}) for net, sinks in circuit.sinks.items()}
+        self.index = index
+        self.outputs = set(circuit.outputs)
+
+    def load(self, patterns):
+        """Set the patterns (a list of {input: 0/1}) that detect() works on."""
+        self.mask = (1 << len(patterns)) - 1
+        self.good = simulate(self.circuit, pack(self.circuit, patterns), len(patterns))
+
+    def detect(self, fault):
+        """A mask of the loaded patterns that detect `fault`."""
+        good, mask = self.good, self.mask
+        stuck = mask if fault.value else 0
+        changed, seen, heap, hit = {}, set(), [], 0
+
+        def change(net, value):
+            nonlocal hit
+            changed[net] = value
+            if net in self.outputs:
+                hit |= value ^ good[net]
+            for i in self.readers[net]:
+                if i not in seen:
+                    seen.add(i)
+                    heapq.heappush(heap, i)
+
+        if fault.gate is None:
+            if stuck == good[fault.net]:
+                return 0
+            change(fault.net, stuck)
+        else:
+            seen.add(self.index[fault.gate])
+            heap.append(self.index[fault.gate])
+        while heap:
+            gate = self.gates[heapq.heappop(heap)]
+            words = [changed.get(n, good[n]) for n in gate.inputs]
+            if gate.output == fault.gate:
+                words[fault.pin] = stuck
+            value = evaluate(gate.type, words, mask)
+            if value != good[gate.output] and gate.output != (fault.net if fault.gate is None else None):
+                change(gate.output, value)
+        return hit
+
+
 def detected(circuit, patterns, faults):
     """Map each fault to a mask of the patterns that detect it (0 if none)."""
-    width = len(patterns)
-    words = pack(circuit, patterns)
-    good = simulate(circuit, words, width)
-    result = {}
-    for fault in faults:
-        bad = simulate(circuit, words, width, fault)
-        mask = 0
-        for net in circuit.outputs:
-            mask |= good[net] ^ bad[net]
-        result[fault] = mask
-    return result
+    simulator = FaultSimulator(circuit)
+    simulator.load(patterns)
+    return {fault: simulator.detect(fault) for fault in faults}

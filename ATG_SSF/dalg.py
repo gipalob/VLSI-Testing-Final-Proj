@@ -154,6 +154,10 @@ class _Search:
         self.queue.clear()
 
 
+def engine(circuit):
+    return lambda fault, backtrack_limit: generate(circuit, fault, backtrack_limit)
+
+
 def generate(circuit, fault, backtrack_limit=100_000):
     search = _Search(circuit, fault)
     stack, backtracks = [], 0       # (trail length, variable, untried value or None)

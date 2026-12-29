@@ -3,6 +3,7 @@
 A netlist file has one gate per line, ``output type input...``, plus optional
 single-name lines declaring primary inputs and outputs. ``$`` starts a comment.
 """
+import re
 from dataclasses import dataclass
 
 # gate type: (controlling value, inversion). None means no controlling value.
@@ -28,6 +29,7 @@ class Circuit:
     def __init__(self, gates, inputs, outputs):
         self.inputs = tuple(inputs)
         self.outputs = tuple(outputs)
+        self._is_output = set(self.outputs)
         self.gates = self._levelize(gates)          # name -> Gate, topological order
         self.nets = self.inputs + tuple(self.gates)
         # sinks[net]: (gate, pin) pairs the net drives
@@ -38,7 +40,7 @@ class Circuit:
 
     def fanout(self, net):
         """Number of places the net goes, counting a primary output as one."""
-        return len(self.sinks[net]) + (net in self.outputs)
+        return len(self.sinks[net]) + (net in self._is_output)
 
     def _levelize(self, gates):
         by_name = {g.output: g for g in gates}
@@ -94,6 +96,39 @@ def parse(text):
     return Circuit(gates.values(), undriven, outputs)
 
 
+def parse_bench(text):
+    """The ISCAS .bench format: INPUT(a), OUTPUT(y), y = NAND(a, b)."""
+    gates, inputs, outputs = {}, [], []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        declared = re.fullmatch(r"(INPUT|OUTPUT)\s*\(\s*([^\s()]+)\s*\)", line, re.I)
+        if declared:
+            (inputs if declared[1].upper() == "INPUT" else outputs).append(declared[2])
+            continue
+        gate = re.fullmatch(r"([^\s=]+)\s*=\s*(\w+)\s*\((.*)\)", line)
+        if not gate:
+            raise NetlistError(f"line {number}: cannot read '{line}'")
+        output, kind = gate[1], gate[2].upper().replace("BUFF", "BUF")
+        args = tuple(a.strip() for a in gate[3].split(",") if a.strip())
+        if kind not in GATES:
+            raise NetlistError(f"line {number}: unsupported gate type '{gate[2]}'")
+        if (len(args) != 1) if kind in UNARY else (len(args) < 2):
+            raise NetlistError(f"line {number}: wrong number of inputs for {kind}")
+        if output in gates or output in inputs:
+            raise NetlistError(f"line {number}: net '{output}' is driven twice")
+        gates[output] = Gate(output, kind, args)
+    known = set(gates) | set(inputs)
+    missing = [n for n in [*outputs, *(n for g in gates.values() for n in g.inputs)] if n not in known]
+    if missing:
+        raise NetlistError(f"nets used but never driven: {', '.join(dict.fromkeys(missing))}")
+    if not gates:
+        raise NetlistError("no gates found")
+    return Circuit(gates.values(), inputs, outputs)
+
+
 def load(path):
     with open(path) as handle:
-        return parse(handle.read())
+        text = handle.read()
+    return parse_bench(text) if str(path).endswith(".bench") else parse(text)
